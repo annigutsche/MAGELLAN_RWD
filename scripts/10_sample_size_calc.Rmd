@@ -1,0 +1,88 @@
+---
+title: "Sample Size Calculation"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source(here::here("scripts", "00_setup.R"))
+```
+
+## Overview
+
+This notebook demonstrates power and sample-size calculations using the
+`pwr` package, relevant for planning cross-sectional survey studies.
+
+## 1. Chi-Square Test -- Sample Size
+
+```{r chi-square}
+library(pwr)
+
+# Effect size: w = 0.3 (medium), significance level = 0.05, power = 0.80
+# Degrees of freedom: (r-1)*(c-1) = 2 for a 3x2 table
+chi_result <- pwr::pwr.chisq.test(
+  w     = 0.3,
+  N     = NULL,
+  df    = 2,
+  sig.level = 0.05,
+  power = 0.80
+)
+
+print(chi_result)
+cat("\nRequired sample size (chi-square, medium effect):",
+    ceiling(chi_result$N), "\n")
+```
+
+## 2. Two-Sample Proportion Test
+
+```{r proportion-test}
+# E.g., comparing symptom prevalence between two groups
+# p1 = 0.30 (group 1), p2 = 0.15 (group 2)
+h_effect <- pwr::ES.h(p1 = 0.30, p2 = 0.15)
+
+prop_result <- pwr::pwr.2p.test(
+  h     = h_effect,
+  n     = NULL,
+  sig.level = 0.05,
+  power = 0.80
+)
+
+print(prop_result)
+cat("\nRequired n per group (proportion test):",
+    ceiling(prop_result$n), "\n")
+```
+
+## 3. Logistic Regression Power
+
+```{r logistic-power}
+# Approximate sample size for logistic regression
+# Rule of thumb: 10-20 events per predictor variable
+n_predictors <- 10
+event_rate   <- 0.30
+events_per_predictor <- 15
+
+required_events <- n_predictors * events_per_predictor
+required_n      <- ceiling(required_events / event_rate)
+
+cat("Number of predictors:", n_predictors, "\n")
+cat("Expected event rate:", event_rate, "\n")
+cat("Events per predictor:", events_per_predictor, "\n")
+cat("Required total N:", required_n, "\n")
+```
+
+## 4. Summary Table
+
+```{r summary}
+tibble::tibble(
+  Analysis = c("Chi-Square (medium effect, df=2)",
+               "Two-Sample Proportion",
+               "Logistic Regression"),
+  Required_N = c(ceiling(chi_result$N),
+                 2 * ceiling(prop_result$n),
+                 required_n),
+  Power = c(0.80, 0.80, NA),
+  Alpha = c(0.05, 0.05, 0.05)
+)
+```
+

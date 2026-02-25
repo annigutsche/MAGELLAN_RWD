@@ -1,0 +1,153 @@
+---
+title: "Symptom Combination Analysis -- Pairs and Triplets"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source(here::here("scripts", "00_setup.R"))
+source(here::here("scripts", "02_load_and_clean.R"))
+```
+
+## Overview
+
+This notebook identifies the most frequently co-occurring symptom **pairs**
+and **triplets** across participants.
+
+## 1. Symptom Pair Frequencies
+
+```{r pair-frequencies}
+symptom_cols <- grep("^CAT", names(symptom_data), value = TRUE)
+symp_mat <- as.matrix(symptom_data[symptom_cols])
+
+# Generate all pairs (upper triangle of cross-product matrix)
+n_sym <- length(symptom_cols)
+
+pair_results <- data.frame(
+  symptom_a = character(),
+  symptom_b = character(),
+  co_occurrence = integer(),
+  stringsAsFactors = FALSE
+)
+
+for (i in 1:(n_sym - 1)) {
+  for (j in (i + 1):n_sym) {
+    co_count <- sum(symp_mat[, i] == 1 & symp_mat[, j] == 1, na.rm = TRUE)
+    if (co_count > 0) {
+      pair_results <- rbind(pair_results, data.frame(
+        symptom_a = symptom_cols[i],
+        symptom_b = symptom_cols[j],
+        co_occurrence = co_count,
+        stringsAsFactors = FALSE
+      ))
+    }
+  }
+}
+
+pair_results <- pair_results %>%
+  dplyr::mutate(
+    percentage = round(co_occurrence / nrow(symp_mat) * 100, 1)
+  ) %>%
+  dplyr::arrange(desc(co_occurrence))
+
+cat("Total pairs with co-occurrence > 0:", nrow(pair_results), "\n")
+cat("\nTop 15 co-occurring symptom pairs:\n")
+print(pair_results %>% dplyr::slice_head(n = 15))
+```
+
+## 2. Visualise Top Co-Occurring Pairs
+
+```{r pair-plot}
+top_pairs <- pair_results %>%
+  dplyr::slice_head(n = 15) %>%
+  dplyr::mutate(
+    pair_label = paste0(symptom_a, " + ", symptom_b)
+  )
+
+ggplot(top_pairs, aes(x = reorder(pair_label, co_occurrence),
+                      y = co_occurrence, fill = co_occurrence)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Top 15 Co-Occurring Symptom Pairs",
+       x = "Symptom Pair", y = "Co-Occurrence Count") +
+  scale_fill_viridis_c(option = "D", guide = "none") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 7))
+```
+
+## 3. Symptom Triplet Frequencies
+
+```{r triplet-frequencies}
+# Select top prevalent symptoms to keep computation tractable
+top_symptoms <- symptom_data[symptom_cols] %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE)) %>%
+  tidyr::pivot_longer(everything(),
+                      names_to = "symptom", values_to = "freq") %>%
+  dplyr::arrange(desc(freq)) %>%
+  dplyr::slice_head(n = 15) %>%
+  dplyr::pull(symptom)
+
+cat("Computing triplets for the top", length(top_symptoms), "symptoms ...\n")
+
+symp_top <- as.matrix(symptom_data[top_symptoms])
+n_top <- length(top_symptoms)
+
+triplet_results <- data.frame(
+  symptom_a = character(),
+  symptom_b = character(),
+  symptom_c = character(),
+  co_occurrence = integer(),
+  stringsAsFactors = FALSE
+)
+
+for (i in 1:(n_top - 2)) {
+  for (j in (i + 1):(n_top - 1)) {
+    for (k in (j + 1):n_top) {
+      co_count <- sum(
+        symp_top[, i] == 1 & symp_top[, j] == 1 & symp_top[, k] == 1,
+        na.rm = TRUE
+      )
+      if (co_count > 0) {
+        triplet_results <- rbind(triplet_results, data.frame(
+          symptom_a = top_symptoms[i],
+          symptom_b = top_symptoms[j],
+          symptom_c = top_symptoms[k],
+          co_occurrence = co_count,
+          stringsAsFactors = FALSE
+        ))
+      }
+    }
+  }
+}
+
+triplet_results <- triplet_results %>%
+  dplyr::mutate(
+    percentage = round(co_occurrence / nrow(symp_mat) * 100, 1)
+  ) %>%
+  dplyr::arrange(desc(co_occurrence))
+
+cat("\nTop 10 co-occurring symptom triplets:\n")
+print(triplet_results %>% dplyr::slice_head(n = 10))
+```
+
+## 4. Visualise Top Triplets
+
+```{r triplet-plot}
+top_triplets <- triplet_results %>%
+  dplyr::slice_head(n = 10) %>%
+  dplyr::mutate(
+    triplet_label = paste0(symptom_a, " + ", symptom_b, " + ", symptom_c)
+  )
+
+ggplot(top_triplets, aes(x = reorder(triplet_label, co_occurrence),
+                         y = co_occurrence, fill = co_occurrence)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Top 10 Co-Occurring Symptom Triplets",
+       x = "Symptom Triplet", y = "Co-Occurrence Count") +
+  scale_fill_viridis_c(option = "C", guide = "none") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
+

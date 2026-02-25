@@ -1,0 +1,176 @@
+---
+title: "Visualizations -- Multi-Panel Charts"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 8)
+source(here::here("scripts", "00_setup.R"))
+source(here::here("scripts", "02_load_and_clean.R"))
+```
+
+## Overview
+
+This notebook produces multi-panel bar charts for health scores and symptom
+profiles, analogous to publication-quality figures.
+
+## 1. Health Score Distributions -- Multi-Panel
+
+```{r score-panels, fig.height=10}
+library(patchwork)
+
+p_physical <- ggplot(data_clean, aes(x = score_physical)) +
+  geom_histogram(binwidth = 5, fill = "#0073C2", color = "white", alpha = 0.8) +
+  labs(x = "Physical Health Score", y = "Count",
+       title = "A) Physical Health Score Distribution") +
+  theme_minimal()
+
+p_mental <- ggplot(data_clean, aes(x = score_mental)) +
+  geom_histogram(binwidth = 5, fill = "#EFC000", color = "white", alpha = 0.8) +
+  labs(x = "Mental Health Score", y = "Count",
+       title = "B) Mental Health Score Distribution") +
+  theme_minimal()
+
+p_anxiety <- ggplot(data_clean, aes(x = score_anxiety)) +
+  geom_histogram(binwidth = 1, fill = "#868686", color = "white", alpha = 0.8) +
+  labs(x = "Anxiety Score (0-21)", y = "Count",
+       title = "C) Anxiety Score Distribution") +
+  theme_minimal()
+
+# Combine with patchwork
+combined_scores <- p_physical / p_mental / p_anxiety
+combined_scores +
+  plot_annotation(title = "Health Score Distributions",
+                  theme = theme(plot.title = element_text(face = "bold",
+                                                          size = 16)))
+```
+
+## 2. Score Distributions by Screening Status
+
+```{r score-by-screening, fig.height=8}
+# Filter to known screening status
+data_screen <- data_clean %>%
+  dplyr::filter(screen_positive_fac %in% c("yes", "no"))
+
+p_phys_screen <- ggplot(data_screen,
+                        aes(x = score_physical, fill = screen_positive_fac)) +
+  geom_density(alpha = 0.5) +
+  labs(x = "Physical Health Score", y = "Density",
+       title = "A) Physical Score by Screening Status",
+       fill = "Screening") +
+  theme_minimal()
+
+p_ment_screen <- ggplot(data_screen,
+                        aes(x = score_mental, fill = screen_positive_fac)) +
+  geom_density(alpha = 0.5) +
+  labs(x = "Mental Health Score", y = "Density",
+       title = "B) Mental Score by Screening Status",
+       fill = "Screening") +
+  theme_minimal()
+
+p_anx_screen <- ggplot(data_screen,
+                       aes(x = score_anxiety, fill = screen_positive_fac)) +
+  geom_density(alpha = 0.5) +
+  labs(x = "Anxiety Score", y = "Density",
+       title = "C) Anxiety Score by Screening Status",
+       fill = "Screening") +
+  theme_minimal()
+
+(p_phys_screen / p_ment_screen / p_anx_screen) +
+  plot_layout(guides = "collect") +
+  plot_annotation(title = "Score Distributions by Screening Status",
+                  theme = theme(plot.title = element_text(face = "bold",
+                                                          size = 16)))
+```
+
+## 3. Symptom Frequency Bar Chart -- Grouped by Category
+
+```{r symptom-by-category, fig.height=10}
+symptom_cols <- grep("^CAT", names(symptom_data), value = TRUE)
+
+symp_freq <- symptom_data[symptom_cols] %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE)) %>%
+  tidyr::pivot_longer(everything(),
+                      names_to = "symptom", values_to = "frequency") %>%
+  dplyr::mutate(
+    category = stringr::str_extract(symptom, "^CAT\\d+"),
+    percentage = round(frequency / nrow(symptom_data) * 100, 1)
+  )
+
+ggplot(symp_freq, aes(x = reorder(symptom, frequency),
+                      y = frequency, fill = category)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Symptom Frequencies Grouped by Category",
+       x = "Symptom", y = "Frequency",
+       fill = "Category") +
+  scale_fill_viridis_d(option = "H") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
+
+## 4. Category-Level Bar Chart
+
+```{r category-barplot}
+cat_cols <- setdiff(names(category_matrix), "participant_id")
+cat_freq <- category_matrix[cat_cols] %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE)) %>%
+  tidyr::pivot_longer(everything(),
+                      names_to = "category", values_to = "frequency") %>%
+  dplyr::mutate(
+    percentage = round(frequency / nrow(category_matrix) * 100, 1)
+  ) %>%
+  dplyr::arrange(desc(frequency))
+
+ggplot(cat_freq, aes(x = reorder(category, frequency),
+                     y = frequency, fill = category)) +
+  geom_col() +
+  geom_text(aes(label = paste0(percentage, "%")),
+            hjust = -0.1, size = 3) +
+  coord_flip() +
+  labs(title = "Frequency of Affected Categories (Organ Systems)",
+       x = "Category", y = "Frequency") +
+  scale_fill_viridis_d(option = "E", guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  theme_minimal()
+```
+
+## 5. Comorbidity Counts by Subgroup
+
+```{r comorbidity-subgroup, fig.height=6}
+convert_factor_to_numeric <- function(column) {
+  ifelse(column == "yes", 1, 0)
+}
+
+comorbid_cols <- grep("^comorbid_\\d+$", names(data_clean), value = TRUE)
+
+data_comorbid_count <- data_clean %>%
+  dplyr::mutate(
+    across(all_of(comorbid_cols), convert_factor_to_numeric),
+    total_comorbid = rowSums(across(all_of(comorbid_cols)), na.rm = TRUE),
+    anxiety_group = ifelse(score_anxiety >= 10, "High Anxiety", "Low Anxiety")
+  )
+
+p_comorbid <- ggplot(data_comorbid_count,
+                     aes(x = total_comorbid, fill = anxiety_group)) +
+  geom_histogram(binwidth = 1, position = "dodge", alpha = 0.7) +
+  labs(title = "Comorbidity Count by Anxiety Group",
+       x = "Number of Comorbidities", y = "Count",
+       fill = "Group") +
+  theme_minimal()
+
+p_comorbid
+```
+
+## 6. Save Combined Figure
+
+```{r save-figure}
+# Save the score distribution figure
+ggsave(filename = file.path(output_dir, "score_distributions.png"),
+       plot = combined_scores,
+       width = 10, height = 12, dpi = 300)
+message("Saved: output/score_distributions.png")
+```
+

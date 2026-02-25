@@ -1,0 +1,172 @@
+---
+title: "Regression Models -- Logistic and Multinomial"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source(here::here("scripts", "00_setup.R"))
+source(here::here("scripts", "02_load_and_clean.R"))
+```
+
+## Overview
+
+This notebook demonstrates:
+1. **Binary logistic regression** -- predicting a binary outcome from symptoms
+2. **Multinomial logistic regression** -- predicting a multi-class grouping variable
+
+## 1. Prepare Analysis Data
+
+```{r prepare-data}
+# Create binary outcome variables from scores
+data_reg <- data_clean %>%
+  dplyr::mutate(
+    screen_status  = ifelse(screen_positive_fac == "yes", 1L, 0L),
+    anxiety_status = ifelse(score_anxiety >= 10, 1L, 0L)
+  ) %>%
+  dplyr::select(participant_id, age, sex, screen_status, anxiety_status)
+
+# Select a subset of symptoms for the regression models
+# Use high-prevalence symptoms from different categories
+selected_symptoms <- c(
+  "CAT03_S01", "CAT03_S04",   # Category C symptoms
+  "CAT04_S01", "CAT04_S04",   # Category D symptoms
+  "CAT07_S01",                 # Category G
+  "CAT08_S01", "CAT08_S03",   # Category H symptoms
+  "CAT12_S01", "CAT12_S05"    # Category L symptoms
+)
+
+# Join with symptom data
+symptom_subset <- symptom_data %>%
+  dplyr::select(participant_id, all_of(selected_symptoms))
+
+data_reg_symp <- dplyr::left_join(data_reg, symptom_subset,
+                                  by = "participant_id")
+
+cat("Analysis sample size:", nrow(data_reg_symp), "\n")
+table(data_reg_symp$screen_status)
+table(data_reg_symp$anxiety_status)
+```
+
+## 2. Binary Logistic Regression -- Predicting Screening Status
+
+```{r logistic-screening}
+# Model: screening status ~ age + symptoms
+formula_screen <- as.formula(
+  paste("factor(screen_status) ~ age +",
+        paste(selected_symptoms, collapse = " + "))
+)
+
+logistic_screen <- glm(formula_screen,
+                       family = binomial,
+                       data = data_reg_symp)
+
+# Model summary
+summary(logistic_screen)
+```
+
+### Odds Ratios
+
+```{r odds-ratios-screening}
+# Exponentiate coefficients for odds ratios
+or_screen <- exp(coef(logistic_screen))
+ci_screen <- exp(confint(logistic_screen))
+
+or_table <- data.frame(
+  term = names(or_screen),
+  OR   = round(or_screen, 3),
+  CI_lower = round(ci_screen[, 1], 3),
+  CI_upper = round(ci_screen[, 2], 3)
+)
+print(or_table)
+```
+
+## 3. Binary Logistic Regression -- Predicting Anxiety Status
+
+```{r logistic-anxiety}
+formula_anxiety <- as.formula(
+  paste("factor(anxiety_status) ~ age + factor(sex) +",
+        paste(selected_symptoms, collapse = " + "))
+)
+
+logistic_anxiety <- glm(formula_anxiety,
+                        family = binomial,
+                        data = data_reg_symp)
+
+summary(logistic_anxiety)
+
+# Odds ratios
+exp(coef(logistic_anxiety))
+```
+
+## 4. Multinomial Logistic Regression
+
+```{r multinomial-setup}
+library(nnet)
+library(broom)
+
+# Create a multi-class grouping variable based on score thresholds
+data_multi <- data_clean %>%
+  dplyr::mutate(
+    cat_physical = ifelse(score_physical < 30, 1L, 0L),
+    cat_mental   = ifelse(score_mental < 25, 1L, 0L),
+    cat_anxiety  = ifelse(score_anxiety > 15, 1L, 0L),
+    cat_screen   = ifelse(screen_positive_fac == "yes", 1L, 0L)
+  ) %>%
+  dplyr::mutate(
+    # Hierarchical group assignment
+    group = dplyr::case_when(
+      cat_physical == 1               ~ 1L,
+      cat_mental == 1 & cat_screen == 1 ~ 2L,
+      cat_anxiety == 1                ~ 3L,
+      TRUE                            ~ 0L
+    )
+  ) %>%
+  dplyr::select(participant_id, age, sex, group)
+
+# Join with symptom subset
+data_multi_symp <- dplyr::left_join(data_multi, symptom_subset,
+                                    by = "participant_id")
+
+table(data_multi_symp$group)
+```
+
+```{r multinomial-model}
+# Fit multinomial logistic regression
+# Reference category: group = 0 (none of the above)
+formula_multi <- as.formula(
+  paste("factor(group) ~ age + sex +",
+        paste(selected_symptoms[1:8], collapse = " + "))
+)
+
+multinom_model <- nnet::multinom(formula_multi,
+                                 data = data_multi_symp,
+                                 trace = FALSE)
+
+# Model summary
+summary(multinom_model)
+```
+
+### Tidy Output
+
+```{r multinomial-tidy}
+tidy_model <- broom::tidy(multinom_model, conf.int = TRUE)
+print(tidy_model)
+```
+
+### Visualise Coefficients
+
+```{r multinomial-plot, fig.height=6}
+ggplot(tidy_model %>% dplyr::filter(term != "(Intercept)"),
+       aes(x = term, y = estimate,
+           ymin = conf.low, ymax = conf.high,
+           color = y.level)) +
+  geom_pointrange(position = position_dodge(width = 0.5)) +
+  coord_flip() +
+  labs(title = "Multinomial Logistic Regression Coefficients",
+       x = "Predictors", y = "Estimate",
+       color = "Group") +
+  theme_minimal()
+```
+

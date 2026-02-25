@@ -1,0 +1,217 @@
+---
+title: "Descriptive Statistics -- Total Population"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source(here::here("scripts", "00_setup.R"))
+source(here::here("scripts", "02_load_and_clean.R"))
+```
+
+## 1. Sample Overview
+
+Total number of participants after data cleaning:
+
+```{r}
+cat("N =", nrow(data_clean), "\n")
+```
+
+## 2. Demographics
+
+### 2.1 Age Distribution
+
+```{r age-summary}
+summary(data_clean$age)
+cat("Mean age:", round(mean(data_clean$age, na.rm = TRUE), 1),
+    " SD:", round(sd(data_clean$age, na.rm = TRUE), 1), "\n")
+
+ggplot(data_clean, aes(x = age)) +
+  geom_histogram(binwidth = 5, fill = "steelblue", color = "white") +
+  labs(x = "Age (years)", y = "Count", title = "Age Distribution") +
+  theme_minimal()
+```
+
+### 2.2 Sex Distribution
+
+```{r sex-table}
+table(data_clean$sex_fac)
+prop.table(table(data_clean$sex_fac)) * 100
+```
+
+### 2.3 Region Distribution
+
+```{r region-table}
+table(data_clean$region_fac)
+prop.table(table(data_clean$region_fac)) * 100
+```
+
+### 2.4 Employment Status
+
+```{r employment-table}
+table(data_clean$employment_fac, useNA = "ifany")
+```
+
+## 3. Health Scores
+
+```{r scores-summary}
+score_vars <- c("score_physical", "score_mental", "score_anxiety")
+score_summary <- data_clean %>%
+  dplyr::summarise(
+    across(all_of(score_vars),
+           list(mean = ~mean(.x, na.rm = TRUE),
+                sd   = ~sd(.x, na.rm = TRUE),
+                min  = ~min(.x, na.rm = TRUE),
+                max  = ~max(.x, na.rm = TRUE)),
+           .names = "{.col}_{.fn}")
+  ) %>%
+  tidyr::pivot_longer(everything(),
+                      names_to = c("variable", "stat"),
+                      names_sep = "_(?=[^_]+$)") %>%
+  tidyr::pivot_wider(names_from = stat, values_from = value)
+
+print(score_summary)
+```
+
+## 4. Comorbidity Frequencies
+
+```{r comorbidity-freq}
+# Convert comorbidity factors to numeric for frequency calculation
+convert_factor_to_numeric <- function(column) {
+  ifelse(column == "yes", 1, 0)
+}
+
+comorbid_cols <- grep("^comorbid_\\d+$", names(data_clean), value = TRUE)
+comorbid_numeric <- as.data.frame(
+  lapply(data_clean[comorbid_cols], convert_factor_to_numeric)
+)
+
+# Frequency table
+comorbid_freq <- comorbid_numeric %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE))
+
+comorbid_freq_long <- tidyr::pivot_longer(
+  comorbid_freq, cols = everything(),
+  names_to = "comorbidity", values_to = "frequency"
+) %>%
+  dplyr::mutate(percentage = round(frequency / nrow(data_clean) * 100, 1)) %>%
+  dplyr::arrange(desc(frequency))
+
+print(comorbid_freq_long)
+```
+
+```{r comorbidity-plot}
+ggplot(comorbid_freq_long,
+       aes(x = reorder(comorbidity, frequency), y = frequency, fill = comorbidity)) +
+  geom_bar(stat = "identity") +
+  labs(x = "Comorbidity", y = "Frequency",
+       title = "Frequency of Reported Comorbidities") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none") +
+  coord_flip()
+```
+
+### Mean Number of Comorbidities
+
+```{r mean-comorbidities}
+comorbid_numeric$total <- rowSums(comorbid_numeric)
+cat("Mean comorbidities:", round(mean(comorbid_numeric$total), 2),
+    " SD:", round(sd(comorbid_numeric$total), 2),
+    " Range:", min(comorbid_numeric$total), "-", max(comorbid_numeric$total), "\n")
+```
+
+## 5. Symptom Frequencies
+
+```{r symptom-freq}
+# Calculate frequency and percentage for each symptom
+symptom_cols <- grep("^CAT", names(symptom_data), value = TRUE)
+symp_freq <- symptom_data[symptom_cols] %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE))
+
+total_respondents <- nrow(symptom_data)
+
+symp_freq_long <- tidyr::pivot_longer(
+  symp_freq, cols = everything(),
+  names_to = "symptom", values_to = "frequency"
+) %>%
+  dplyr::mutate(percentage = round(frequency / total_respondents * 100, 1)) %>%
+  dplyr::arrange(desc(frequency))
+
+print(symp_freq_long, n = 20)
+```
+
+```{r symptom-plot, fig.height=8}
+# Plot top 20 symptoms
+top_20 <- symp_freq_long %>%
+  dplyr::slice_head(n = 20)
+
+ggplot(top_20, aes(x = reorder(symptom, frequency),
+                   y = frequency, fill = frequency)) +
+  geom_col(width = 0.7) +
+  geom_text(aes(label = paste0(percentage, "%")),
+            hjust = -0.15, size = 2.8) +
+  labs(x = "Symptom", y = "Absolute numbers and percentages (%)",
+       title = paste0("Top 20 Reported Symptoms (N = ", total_respondents, ")")) +
+  theme(axis.text.y = element_text(size = 8),
+        legend.position = "none",
+        plot.margin = margin(5.5, 30, 5.5, 5.5)) +
+  scale_fill_viridis_c(direction = -1, option = "C", guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+  coord_flip(clip = "off")
+```
+
+### Mean Number of Symptoms
+
+```{r mean-symptoms}
+total_symp <- symptom_data[symptom_cols]
+total_symp$total <- rowSums(total_symp)
+cat("Mean symptoms:", round(mean(total_symp$total), 2),
+    " SD:", round(sd(total_symp$total), 2),
+    " Range:", min(total_symp$total), "-", max(total_symp$total), "\n")
+```
+
+## 6. Category (Organ System) Frequencies
+
+```{r category-freq}
+cat_cols <- setdiff(names(category_matrix), "participant_id")
+cat_freq <- category_matrix[cat_cols] %>%
+  dplyr::summarise(across(everything(), sum, na.rm = TRUE))
+
+cat_freq_long <- tidyr::pivot_longer(
+  cat_freq, cols = everything(),
+  names_to = "category", values_to = "frequency"
+) %>%
+  dplyr::mutate(percentage = round(frequency / nrow(category_matrix) * 100, 1)) %>%
+  dplyr::arrange(desc(frequency))
+
+print(cat_freq_long)
+```
+
+```{r category-plot}
+ggplot(cat_freq_long,
+       aes(x = reorder(category, frequency), y = frequency, fill = category)) +
+  geom_bar(stat = "identity") +
+  labs(x = "Category", y = "Frequency",
+       title = "Frequency of Reported Categories") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none") +
+  coord_flip()
+```
+
+### Mean Number of Categories per Participant
+
+```{r mean-categories}
+cat_data <- category_matrix[cat_cols]
+cat_data$total <- rowSums(cat_data)
+cat("Mean categories:", round(mean(cat_data$total), 2),
+    " SD:", round(sd(cat_data$total), 2),
+    " Range:", min(cat_data$total), "-", max(cat_data$total), "\n")
+```
+
+## 7. Missingness Overview
+
+```{r missingness}
+naniar::vis_miss(data_clean, warn_large_data = FALSE)
+```
+

@@ -1,0 +1,169 @@
+---
+title: "Subgroup Analysis -- Score Thresholds"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source(here::here("scripts", "00_setup.R"))
+source(here::here("scripts", "02_load_and_clean.R"))
+```
+
+## Overview
+
+This notebook demonstrates subgroup analysis by defining clinically relevant
+thresholds on health scores and comparing symptom profiles across subgroups.
+
+## 1. Define Subgroups Based on Score Thresholds
+
+```{r define-subgroups}
+# Thresholds (example values -- adjust for your study)
+threshold_physical <- 30   # low physical health
+threshold_mental   <- 25   # low mental health
+threshold_anxiety  <- 15   # high anxiety
+
+data_sub <- data_clean %>%
+  dplyr::mutate(
+    low_physical = ifelse(score_physical < threshold_physical, 1L, 0L),
+    low_mental   = ifelse(score_mental < threshold_mental, 1L, 0L),
+    high_anxiety = ifelse(score_anxiety > threshold_anxiety, 1L, 0L),
+    screen_pos   = ifelse(screen_positive_fac == "yes", 1L, 0L)
+  )
+
+cat("Low physical health (score <", threshold_physical, "):",
+    sum(data_sub$low_physical, na.rm = TRUE), "\n")
+cat("Low mental health (score <", threshold_mental, "):",
+    sum(data_sub$low_mental, na.rm = TRUE), "\n")
+cat("High anxiety (score >", threshold_anxiety, "):",
+    sum(data_sub$high_anxiety, na.rm = TRUE), "\n")
+cat("Screening positive:",
+    sum(data_sub$screen_pos, na.rm = TRUE), "\n")
+```
+
+## 2. Symptom Profiles for Each Subgroup
+
+```{r subgroup-symptom-profiles}
+# Join subgroup flags with symptom data
+symptom_cols <- grep("^CAT", names(symptom_data), value = TRUE)
+
+data_with_symp <- dplyr::left_join(
+  data_sub %>% dplyr::select(participant_id, low_physical, low_mental,
+                             high_anxiety, screen_pos),
+  symptom_data,
+  by = "participant_id"
+)
+
+# Function to calculate symptom frequency for a subgroup
+calc_subgroup_freq <- function(df, flag_col, flag_label) {
+  sub <- df %>% dplyr::filter(!!sym(flag_col) == 1)
+  n_sub <- nrow(sub)
+  if (n_sub == 0) return(tibble())
+
+  freq <- sub[symptom_cols] %>%
+    dplyr::summarise(across(everything(), sum, na.rm = TRUE))
+
+  tidyr::pivot_longer(freq, cols = everything(),
+                      names_to = "symptom", values_to = "frequency") %>%
+    dplyr::mutate(
+      percentage = round(frequency / n_sub * 100, 1),
+      subgroup   = flag_label,
+      n          = n_sub
+    ) %>%
+    dplyr::arrange(desc(percentage))
+}
+
+# Calculate for each subgroup
+freq_physical <- calc_subgroup_freq(data_with_symp, "low_physical",
+                                    paste0("Low Physical (<", threshold_physical, ")"))
+freq_mental   <- calc_subgroup_freq(data_with_symp, "low_mental",
+                                    paste0("Low Mental (<", threshold_mental, ")"))
+freq_anxiety  <- calc_subgroup_freq(data_with_symp, "high_anxiety",
+                                    paste0("High Anxiety (>", threshold_anxiety, ")"))
+
+# Top 7 symptoms per subgroup
+cat("\n--- Top 7 symptoms: Low Physical ---\n")
+print(freq_physical %>% dplyr::slice_head(n = 7))
+
+cat("\n--- Top 7 symptoms: Low Mental ---\n")
+print(freq_mental %>% dplyr::slice_head(n = 7))
+
+cat("\n--- Top 7 symptoms: High Anxiety ---\n")
+print(freq_anxiety %>% dplyr::slice_head(n = 7))
+```
+
+## 3. Compare Subgroups: Demographics
+
+```{r subgroup-demographics}
+# Compare age across subgroups
+compare_subgroup_demo <- function(df, flag_col, label) {
+  sub <- df %>% dplyr::filter(!!sym(flag_col) == 1)
+  tibble(
+    subgroup   = label,
+    n          = nrow(sub),
+    mean_age   = round(mean(sub$age, na.rm = TRUE), 1),
+    sd_age     = round(sd(sub$age, na.rm = TRUE), 1),
+    pct_female = round(sum(sub$sex_fac == "female", na.rm = TRUE) / nrow(sub) * 100, 1)
+  )
+}
+
+demo_comparison <- dplyr::bind_rows(
+  compare_subgroup_demo(data_sub, "low_physical", "Low Physical"),
+  compare_subgroup_demo(data_sub, "low_mental", "Low Mental"),
+  compare_subgroup_demo(data_sub, "high_anxiety", "High Anxiety")
+)
+
+print(demo_comparison)
+```
+
+## 4. Score Distributions by Screening Status
+
+```{r score-distributions}
+# Compare scores by screening status
+data_sub %>%
+  dplyr::group_by(screen_positive_fac) %>%
+  dplyr::summarise(
+    n = n(),
+    mean_physical = round(mean(score_physical, na.rm = TRUE), 1),
+    mean_mental   = round(mean(score_mental, na.rm = TRUE), 1),
+    mean_anxiety  = round(mean(score_anxiety, na.rm = TRUE), 1)
+  )
+```
+
+## 5. Comorbidity Comparison Across Subgroups
+
+```{r comorbidity-comparison}
+convert_factor_to_numeric <- function(column) {
+  ifelse(column == "yes", 1, 0)
+}
+
+comorbid_cols <- grep("^comorbid_\\d+$", names(data_sub), value = TRUE)
+
+# For each subgroup, compute comorbidity prevalences
+compare_comorbidities <- function(df, flag_col, label) {
+  sub <- df %>% dplyr::filter(!!sym(flag_col) == 1)
+  n_sub <- nrow(sub)
+  if (n_sub == 0) return(tibble())
+
+  comorbid_num <- as.data.frame(
+    lapply(sub[comorbid_cols], convert_factor_to_numeric)
+  )
+  freq <- colSums(comorbid_num, na.rm = TRUE)
+  tibble(
+    comorbidity = names(freq),
+    frequency   = as.integer(freq),
+    percentage  = round(freq / n_sub * 100, 1),
+    subgroup    = label
+  )
+}
+
+comorbid_comparison <- dplyr::bind_rows(
+  compare_comorbidities(data_sub, "low_physical", "Low Physical"),
+  compare_comorbidities(data_sub, "high_anxiety", "High Anxiety")
+) %>%
+  tidyr::pivot_wider(names_from = subgroup,
+                     values_from = c(frequency, percentage))
+
+print(comorbid_comparison)
+```
+
